@@ -1,0 +1,179 @@
+---
+title: "STAT 330 Final Project: Rotten Tomatoes vs. Metacritic Ratings for Pixar Films"
+subtitle: "STAT 330 · Group 4"
+author: "STAT 330 Group 4"
+format:
+  html:
+    self-contained: true
+execute:
+  message: false
+  warning: false
+---
+
+## Part 1 — Meet the data
+
+### Research questions
+
+1. For the same Pixar film, does the Rotten Tomatoes score differ from the Metacritic score on average?
+2. Which rating system rates Pixar films higher?
+
+Each film has both scores, so the data are paired and we use a paired t-test.
+
+### Load packages and data
+
+```{r}
+library(dplyr)
+library(ggplot2)
+library(readr)
+
+pixar_raw <- read_csv("https://raw.githubusercontent.com/rfordatascience/tidytuesday/main/data/2025/2025-03-11/public_response.csv")
+
+glimpse(pixar_raw)
+```
+
+The data have 24 Pixar films, and each row is one film. We only use `film`, `rotten_tomatoes`, and `metacritic`.
+
+### Missing values and duplicates
+
+```{r}
+pixar_raw |>
+  summarise(
+    n_films = n(),
+    n_distinct_films = n_distinct(film),
+    missing_rotten_tomatoes = sum(is.na(rotten_tomatoes)),
+    missing_metacritic = sum(is.na(metacritic))
+  )
+```
+
+All 24 titles are different, so there are no duplicates. One film is missing both scores, and we remove it in Part 2.
+
+## Part 2 — Data cleaning
+
+```{r}
+pixar_clean <- pixar_raw |>
+  filter(!is.na(rotten_tomatoes), !is.na(metacritic)) |>
+  mutate(diff = rotten_tomatoes - metacritic)
+
+nrow(pixar_clean)
+
+summary(pixar_clean |> select(rotten_tomatoes, metacritic, diff))
+```
+
+We removed *Luca* because both of its scores are missing, so n = 23 films. `diff` is the Rotten Tomatoes score minus the Metacritic score, so a positive difference means Rotten Tomatoes rated the film higher. All scores are between 0 and 100, so there are no data errors.
+
+## Part 3 — Exploratory data analysis
+
+### Summary statistics
+
+```{r}
+summary_table <- data.frame(
+  score = c("Rotten Tomatoes", "Metacritic", "Difference (RT - MC)"),
+  mean = c(mean(pixar_clean$rotten_tomatoes), mean(pixar_clean$metacritic), mean(pixar_clean$diff)),
+  median = c(median(pixar_clean$rotten_tomatoes), median(pixar_clean$metacritic), median(pixar_clean$diff)),
+  sd = c(sd(pixar_clean$rotten_tomatoes), sd(pixar_clean$metacritic), sd(pixar_clean$diff)),
+  variance = c(var(pixar_clean$rotten_tomatoes), var(pixar_clean$metacritic), var(pixar_clean$diff))
+)
+
+summary_table
+```
+
+The mean Rotten Tomatoes score is 89.17 (median 96, SD 14.15, variance 200.33), and the mean Metacritic score is 79.96 (median 81, SD 12.32, variance 151.86). The mean difference is 9.22 points (median 10, SD 8.50, variance 72.18).
+
+### Which platform rated each film higher?
+
+```{r}
+pixar_clean |>
+  mutate(
+    comparison = case_when(
+      diff > 0 ~ "RT higher",
+      diff == 0 ~ "Same score",
+      diff < 0 ~ "MC higher"
+    )
+  ) |>
+  count(comparison)
+
+pixar_clean |>
+  filter(diff == min(diff) | diff == max(diff)) |>
+  select(film, rotten_tomatoes, metacritic, diff)
+```
+
+Rotten Tomatoes rated 20 of the 23 films higher. Two films got the same score, and only *Cars 2* got a higher score on Metacritic. The smallest difference is *Cars 2* (−17) and the largest is *Onward* (+27).
+
+### Visualizing the differences
+
+```{r}
+ggplot(pixar_clean, aes(x = diff)) +
+  geom_histogram(binwidth = 5) +
+  labs(
+    title = "Histogram of Score Differences",
+    x = "Rotten Tomatoes minus Metacritic (points)",
+    y = "Number of films"
+  )
+```
+
+Almost all of the differences are to the right of 0. *Cars 2* is far to the left and *Onward* is far to the right.
+
+```{r}
+ggplot(pixar_clean, aes(sample = diff)) +
+  stat_qq() +
+  stat_qq_line() +
+  labs(
+    title = "Normal Q-Q Plot of Score Differences",
+    x = "Theoretical quantiles",
+    y = "Sample quantiles"
+  )
+```
+
+The middle points are close to the line. The lowest point (*Cars 2*) is far below the line and the highest point (*Onward*) is a little above it.
+
+From the `summary()` output, Q1 = 5.5 and Q3 = 14, so IQR = 8.5. By the 1.5 × IQR rule the fences are −7.25 and 26.75, so *Cars 2* (−17) and *Onward* (+27) are outliers. These values are unusual, but they are real ratings, so they are not data errors and we kept them.
+
+## Part 4 — Paired t-test
+
+### 1. Parameter and hypotheses
+
+$\mu_d$ is the true mean difference (Rotten Tomatoes minus Metacritic) for Pixar films. Our proposal called this $d$.
+
+$H_0: \mu_d = 0$. On average, Pixar films get the same score on both sites.
+
+$H_A: \mu_d \neq 0$. On average, Pixar films get different scores on the two sites.
+
+We use $\alpha = 0.05$.
+
+### 2. Condition checks
+
+**Independence:** Each row is a different film. Since some films are sequels, independence is only an approximation.
+
+**Random sample:** These are Pixar films from 1995 to 2020, not a random sample, so the results should not be generalized to other studios.
+
+**Normality:** With n = 23, this is a small sample. The center of the Q-Q plot is close to the normal line, and *Cars 2* and *Onward* are real ratings, so we keep them. We will proceed with caution.
+
+### 3. Test statistic
+
+```{r}
+t.test(
+  pixar_clean$rotten_tomatoes,
+  pixar_clean$metacritic,
+  paired = TRUE,
+  alternative = "two.sided",
+  conf.level = 0.95
+)
+```
+
+The test statistic is t = 5.20 with df = 22. The observed mean difference of 9.22 points is about 5.20 standard errors above 0.
+
+### 4. p-value and decision
+
+Since the p-value (0.00003) is less than $\alpha = 0.05$, we reject $H_0$. The 95% confidence interval for $\mu_d$ is (5.54, 12.89). The interval does not contain 0, and both endpoints are positive.
+
+### 5. Conclusion in context
+
+We have enough evidence that, for the same Pixar film, the Rotten Tomatoes score and the Metacritic score are different on average. Rotten Tomatoes rates Pixar films higher. We are 95% confident that the true mean difference (Rotten Tomatoes minus Metacritic) is between 5.54 and 12.89 points.
+
+**Rating systems:** Rotten Tomatoes reports the percentage of critics who gave the film a positive review, while Metacritic reports a weighted average of the critics' scores. This is why a film that most critics like can get close to 100 on Rotten Tomatoes but a lower score on Metacritic. A 9.22-point difference on a 0–100 scale is a meaningful gap in practice, not just a statistically significant one.
+
+## References
+
+Harmon, J. (2025). *Pixar Films* \[Data set\]. TidyTuesday, 2025 Week 10 (March 11, 2025). Data Science Learning Community. <https://github.com/rfordatascience/tidytuesday/tree/main/data/2025/2025-03-11>
+
+Leung, E. (n.d.). *pixarfilms: Pixar Films and Their Information* \[R package\]. Data compiled from Wikipedia, "List of Pixar films." <https://github.com/erictleung/pixarfilms>
